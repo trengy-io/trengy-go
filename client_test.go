@@ -219,7 +219,7 @@ func TestErrorsByStatus(t *testing.T) {
 	_, err = c.CreateOrder(bg, priced)
 	conflict := as[*ConflictError](t, err)
 	eq(t, conflict.Code, "price_changed")
-	eq(t, conflict.Details["energyUnitPriceInSun"].(float64), 38)
+	eq(t, conflict.Details["energyUnitPriceInSun"].(json.Number), "38")
 
 	f.addPlan(step{Method: "GET", Path: "/account/info", Status: 418, JSON: map[string]any{"code": "brand_new_code", "message": "x"}})
 	_, err = c.GetAccountInfo(bg)
@@ -674,5 +674,45 @@ func TestAnswersKeepJSONNumbersExact(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, info.EnergyUnitPriceInSun, 38)
-	eq(t, info.Raw["x"].(float64), 1)
+	eq(t, info.Raw["x"].(json.Number), "1")
+}
+
+func TestLargeIntegersAreReadExactly(t *testing.T) {
+	f := newFake(t)
+	c, _ := New(WithAPIKey(testKey), WithBaseURL(f.URL))
+	f.addPlan(step{Method: "GET", Path: "/energy/info", Status: 200, Text: str(`{"isSystemActive":true,` +
+		`"maximumEnergyAvailable":9007199254740993,"energyUnitPriceInSun":38,"minEnergyOrderAmount":32000,` +
+		`"newField":12345678901234567890,"price":1.5}`)})
+	info, err := c.GetEnergyInfo(bg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, info.MaximumEnergyAvailable, int64(9007199254740993))
+	eq(t, info.Raw["maximumEnergyAvailable"].(json.Number), "9007199254740993")
+	eq(t, info.Raw["newField"].(json.Number), "12345678901234567890")
+	eq(t, info.Raw["price"].(json.Number), "1.5")
+
+	// An error answer keeps large integers in Details too.
+	f.addPlan(step{Method: "GET", Path: "/energy/info", Status: 400, Text: str(`{"code":"x","newField":12345678901234567890}`)})
+	_, err = c.GetEnergyInfo(bg, nil)
+	eq(t, as[*APIError](t, err).Details["newField"].(json.Number), "12345678901234567890")
+}
+
+func TestWholeReadsTheExactNumber(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"17", 17, true}, {"17.0", 17, true}, {"1.7e1", 17, true}, {"170e-1", 17, true}, {"0", 0, true},
+		{"9007199254740991", 9007199254740991, true}, {"9007199254740991.000", 9007199254740991, true},
+		{"9007199254740992", 0, false}, {"9007199254740993", 0, false}, {"12345678901234567890", 0, false},
+		{"4503599627370495.5", 0, false}, {"17.5", 0, false}, {"1e400", 0, false}, {"1e999999999", 0, false},
+		{"-1", 0, false}, {"0.5e1", 5, true}, {"5e-1", 0, false},
+	} {
+		got, ok := whole(json.Number(tc.in), 0)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("whole(%s) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
 }

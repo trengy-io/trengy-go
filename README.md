@@ -201,7 +201,8 @@ Every method takes a `context.Context` first.
 | `GetBalance(ctx)` | Balance in TRX | yes |
 | `GetRechargeAddress(ctx)` | Your top-up address | yes |
 
-Answers are structs with the documented fields. `Raw` holds the whole answer, new fields included.
+Answers are structs with the documented fields. `Raw` holds the whole answer, new fields included; its numbers
+are `json.Number` with their exact text, so large integers are never rounded.
 Options that are pointers may be `nil`; zero fields mean "not given".
 
 ## Client options

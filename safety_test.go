@@ -242,7 +242,8 @@ func TestRefusalsToTheEndStayRefusals(t *testing.T) {
 
 func TestUnreadableConfirmationIsUnknownWithoutPolling(t *testing.T) {
 	for _, text := range []string{"{}", "null", `{"id":"7","status":"Created","chargedInSun":1}`, "<html>ok</html>",
-		`{"id":7.5,"status":"Created","chargedInSun":1}`, `{"id":9007199254740993,"status":"Created","chargedInSun":1}`} {
+		`{"id":7.5,"status":"Created","chargedInSun":1}`, `{"id":9007199254740993,"status":"Created","chargedInSun":1}`,
+		`{"id":7,"status":"Created","chargedInSun":9007199254740993}`, `{"id":7,"status":"Created","chargedInSun":1.5}`} {
 		t.Run(text, func(t *testing.T) {
 			f := newFake(t)
 			c, _ := newClient(t, f)
@@ -494,7 +495,7 @@ func TestCleaningKeepsFieldNamesAndNumbers(t *testing.T) {
 	f.addPlan(step{Method: "GET", Path: "/energy/info", Status: 400, JSON: map[string]any{"code": "x", "maximumEnergyAvailable": 5, "note": "maximumEnergyAvailable"}})
 	_, err := c.GetEnergyInfo(bg, nil)
 	api := as[*APIError](t, err)
-	eq(t, api.Details["maximumEnergyAvailable"].(float64), 5)
+	eq(t, api.Details["maximumEnergyAvailable"].(json.Number), "5")
 	eq(t, api.Details["note"].(string), "[REDACTED]")
 	eq(t, api.Code, "x")
 }

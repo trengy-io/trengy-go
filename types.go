@@ -148,12 +148,13 @@ func (r *BuyAndWaitResult) Status() string {
 	return r.Accepted.Status
 }
 
-// withRaw decodes b into v (a plain copy of the type) and the whole object into raw.
+// withRaw decodes b into v (a plain copy of the type) and the whole object into raw, where numbers are
+// json.Number with their exact text: integers beyond 2^53 are not rounded.
 func withRaw(b []byte, v any, raw *map[string]any) error {
 	if err := json.Unmarshal(b, v); err != nil {
 		return err
 	}
-	return json.Unmarshal(b, raw)
+	return decodeJSON(b, raw)
 }
 
 func (t *EnergyInfo) UnmarshalJSON(b []byte) error {

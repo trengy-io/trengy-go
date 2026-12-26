@@ -72,6 +72,8 @@ proven refusal. The "no" rows of the README error table follow the same rule.
 
 - Answers are structs with the documented fields. `Raw` holds the whole JSON object, new fields included.
 - Whole numbers written as `17.0` are read as `17`.
+- Numbers in `Raw` and in `Details` of errors are `json.Number` with their exact text: integers beyond 2^53
+  are read exactly, never rounded through `float64`.
 - 1 TRX = 1 000 000 SUN. Prices are in SUN per unit of Energy, balances in TRX.
 - An unknown status is not final. `IsFinalStatus(status, trengy.KindAPI)` follows that rule.
 - Of the optional query parameters, only `extended` of `GET /energy/info` is offered. Other API options,

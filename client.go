@@ -645,13 +645,116 @@ func requireItems(items []BatchItem) ([]BatchItem, error) {
 
 // ---- Answers ----
 
-// whole is a whole number of an answer within the safe range: 17 and 17.0 are 17.
+// whole is a whole number of an answer within the safe range: 17 and 17.0 are 17. Answers keep their numbers
+// as json.Number, read exactly: 9007199254740993 is never taken for 9007199254740992.
 func whole(value any, minimum int64) (int64, bool) {
-	f, ok := value.(float64)
-	if !ok || math.IsInf(f, 0) || math.IsNaN(f) || f != math.Trunc(f) || f < float64(minimum) || f > maxSafeInt {
+	var n int64
+	switch v := value.(type) {
+	case json.Number:
+		text, ok := integerText(string(v))
+		if !ok {
+			return 0, false
+		}
+		parsed, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		n = parsed
+	case float64:
+		if math.IsInf(v, 0) || math.IsNaN(v) || v != math.Trunc(v) || v < -maxSafeInt || v > maxSafeInt {
+			return 0, false
+		}
+		n = int64(v)
+	default:
 		return 0, false
 	}
-	return int64(f), true
+	if n < minimum || n > maxSafeInt {
+		return 0, false
+	}
+	return n, true
+}
+
+// integerText is the plain decimal form of a JSON number that is a whole number ("17.0" and "1.7e1" are "17"),
+// worked out on the digits, never through float64. ok is false for a fraction, a malformed number or an
+// exponent so large that the number cannot be a whole number of an answer.
+func integerText(literal string) (string, bool) {
+	sign := ""
+	s := literal
+	if strings.HasPrefix(s, "-") {
+		sign, s = "-", s[1:]
+	}
+	mantissa, exponent := s, 0
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.Atoi(strings.TrimPrefix(s[i+1:], "+"))
+		if err != nil || e > 400 || e < -400 {
+			return "", false
+		}
+		mantissa, exponent = s[:i], e
+	}
+	intPart, fracPart := mantissa, ""
+	if i := strings.IndexByte(mantissa, '.'); i >= 0 {
+		intPart, fracPart = mantissa[:i], mantissa[i+1:]
+	}
+	if intPart == "" || strings.Trim(intPart+fracPart, "0123456789") != "" {
+		return "", false
+	}
+	digits := intPart + fracPart
+	shift := exponent - len(fracPart)
+	if shift >= 0 {
+		digits += strings.Repeat("0", shift)
+	} else {
+		if -shift > len(digits) {
+			digits = strings.Repeat("0", -shift-len(digits)) + digits
+		}
+		cut := len(digits) + shift
+		if strings.Trim(digits[cut:], "0") != "" {
+			return "", false
+		}
+		digits = digits[:cut]
+	}
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		return "0", true
+	}
+	return sign + digits, true
+}
+
+// decodeJSON reads one JSON value like json.Unmarshal, but numbers become json.Number with their exact text.
+func decodeJSON(data []byte, value any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("trengy: unexpected data after the JSON value")
+	}
+	return nil
+}
+
+// wholeNumbers is a deep copy where every json.Number that is a whole number is written plainly
+// ("17.0" becomes "17"), so it fits an integer field; other numbers keep their text.
+func wholeNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if text, ok := integerText(string(v)); ok {
+			return json.Number(text)
+		}
+		return v
+	case map[string]any:
+		copied := make(map[string]any, len(v))
+		for k, item := range v {
+			copied[k] = wholeNumbers(item)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(v))
+		for i, item := range v {
+			copied[i] = wholeNumbers(item)
+		}
+		return copied
+	}
+	return value
 }
 
 func mediaType(header string) string {
@@ -723,7 +826,7 @@ func orderSummary(value any) map[string]any {
 	for k, v := range object {
 		copied[k] = v
 	}
-	copied["id"] = float64(id)
+	copied["id"] = json.Number(strconv.FormatInt(id, 10))
 	return copied
 }
 
@@ -772,9 +875,10 @@ func confirmsBatch(count int) confirmFunc {
 	}
 }
 
-// decodeAnswer reads a JSON object into an answer type. Whole numbers written as 17.0 are read as 17.
+// decodeAnswer reads a JSON object into an answer type. Whole numbers written as 17.0 are read as 17; every
+// number is read from its exact text.
 func decodeAnswer[T any](object map[string]any) (*T, error) {
-	raw, err := json.Marshal(object)
+	raw, err := json.Marshal(wholeNumbers(object))
 	if err != nil {
 		return nil, err
 	}
@@ -1084,7 +1188,7 @@ func (c *Client) request(ctx context.Context, method, path string, options reque
 		var parsed any
 		isJSON := false
 		if text != "" {
-			isJSON = json.Unmarshal([]byte(text), &parsed) == nil
+			isJSON = decodeJSON([]byte(text), &parsed) == nil
 			if !isJSON {
 				parsed = nil
 			}
